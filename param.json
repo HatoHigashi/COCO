@@ -1,0 +1,69 @@
+{
+  "connectors": [
+    "BNC-M",
+    "BNC-F",
+    "TNC-M",
+    "TNC-F",
+    "N-M",
+    "N-F",
+    "SCA-M",
+    "SCA-F",
+    "RJ45-M",
+    "RJ45-F"
+  ],
+  "connection_types": [
+    {
+      "name": "GNSS",
+      "color": "#0000ff",
+      "style": "solid",
+      "data_type": "Données GNSS",
+      "width": 2
+    },
+    {
+      "name": "VOR",
+      "color": "#ff80ff",
+      "style": "solid",
+      "data_type": "Données VOR",
+      "width": 2
+    },
+    {
+      "name": "LOC",
+      "color": "#ff0000",
+      "style": "solid",
+      "data_type": "Données LOC",
+      "width": 2
+    },
+    {
+      "name": "GLIDE",
+      "color": "#00ff00",
+      "style": "solid",
+      "data_type": "Données Glide",
+      "width": 2
+    },
+    {
+      "name": "DME",
+      "color": "",
+      "style": "solid",
+      "data_type": "Données DME",
+      "width": 2
+    },
+    {
+      "name": "SPV",
+      "color": "#bfbf00",
+      "style": "dot",
+      "data_type": "Supervision système",
+      "width": 2
+    },
+    {
+      "name": "PWR",
+      "color": "#8080ff",
+      "style": "alternate",
+      "data_type": "24V C",
+      "width": 2
+    }
+  ],
+  "ask_connection_type": true,
+  "port_spacing": 4,
+  "link_spacing": 2,
+  "legend_only_displayed": true
+}
