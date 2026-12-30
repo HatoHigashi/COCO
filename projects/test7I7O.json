@@ -1,0 +1,158 @@
+{
+  "version": 9,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Objet 1",
+      "x": 563.5,
+      "y": 508.0,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 137,
+      "height": 162,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "E1",
+          "connector": "",
+          "position": 0.0417
+        },
+        {
+          "id": 2,
+          "name": "E2",
+          "connector": ""
+        },
+        {
+          "id": 3,
+          "name": "E3",
+          "connector": ""
+        },
+        {
+          "id": 4,
+          "name": "E4",
+          "connector": ""
+        },
+        {
+          "id": 5,
+          "name": "E5",
+          "connector": ""
+        },
+        {
+          "id": 6,
+          "name": "E6",
+          "connector": ""
+        },
+        {
+          "id": 7,
+          "name": "E7",
+          "connector": ""
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": ""
+        },
+        {
+          "id": 2,
+          "name": "S2",
+          "connector": ""
+        },
+        {
+          "id": 3,
+          "name": "S3",
+          "connector": ""
+        },
+        {
+          "id": 4,
+          "name": "S4",
+          "connector": ""
+        },
+        {
+          "id": 5,
+          "name": "S5",
+          "connector": ""
+        },
+        {
+          "id": 6,
+          "name": "S6",
+          "connector": "",
+          "position": 0.1306
+        },
+        {
+          "id": 7,
+          "name": "S7",
+          "connector": ""
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    },
+    {
+      "id": 2,
+      "name": "Objet 2",
+      "x": 1136,
+      "y": 516,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 140,
+      "height": 140,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "E1",
+          "connector": ""
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": "",
+          "position": 0.5542
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    }
+  ],
+  "edges": [
+    {
+      "source": {
+        "node": 1,
+        "port": 6
+      },
+      "target": {
+        "node": 2,
+        "port": 1
+      },
+      "color": "#00ff00",
+      "style": "solid",
+      "data_type": "Données Glide",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "GLIDE"
+    },
+    {
+      "source": {
+        "node": 2,
+        "port": 1
+      },
+      "target": {
+        "node": 1,
+        "port": 1
+      },
+      "color": "#bfbf00",
+      "style": "dot",
+      "data_type": "Supervision système",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "SPV"
+    }
+  ]
+}

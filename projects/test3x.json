@@ -1,0 +1,247 @@
+{
+  "version": 9,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Objet 1",
+      "x": 274.5,
+      "y": 580.5,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 141,
+      "height": 437,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": "",
+          "position": 0.17006554989075018
+        },
+        {
+          "id": 2,
+          "name": "S2",
+          "connector": "",
+          "position": 0.2444
+        },
+        {
+          "id": 3,
+          "name": "S3",
+          "connector": "",
+          "position": 0.4306
+        },
+        {
+          "id": 4,
+          "name": "S4",
+          "connector": "",
+          "position": 0.4806
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    },
+    {
+      "id": 2,
+      "name": "Objet 2",
+      "x": 988.0,
+      "y": 570.0,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 154,
+      "height": 430,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "E1",
+          "connector": "",
+          "position": 0.8833
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": ""
+        },
+        {
+          "id": 2,
+          "name": "S2",
+          "connector": ""
+        },
+        {
+          "id": 3,
+          "name": "S3",
+          "connector": ""
+        },
+        {
+          "id": 4,
+          "name": "S4",
+          "connector": ""
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    },
+    {
+      "id": 3,
+      "name": "Objet 3",
+      "x": 1530,
+      "y": 544,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 140,
+      "height": 140,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "E1",
+          "connector": ""
+        },
+        {
+          "id": 2,
+          "name": "E2",
+          "connector": ""
+        }
+      ],
+      "outputs": [],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    }
+  ],
+  "edges": [
+    {
+      "source": {
+        "node": 1,
+        "port": 1
+      },
+      "target": {
+        "node": 2,
+        "port": 1
+      },
+      "color": "#0000ff",
+      "style": "solid",
+      "data_type": "Données GNSS",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "GNSS"
+    },
+    {
+      "source": {
+        "node": 1,
+        "port": 2
+      },
+      "target": {
+        "node": 2,
+        "port": 1
+      },
+      "color": "#ff80ff",
+      "style": "solid",
+      "data_type": "Données VOR",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "VOR"
+    },
+    {
+      "source": {
+        "node": 1,
+        "port": 3
+      },
+      "target": {
+        "node": 2,
+        "port": 1
+      },
+      "color": "#ff0000",
+      "style": "solid",
+      "data_type": "Données LOC",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "LOC"
+    },
+    {
+      "source": {
+        "node": 1,
+        "port": 4
+      },
+      "target": {
+        "node": 2,
+        "port": 1
+      },
+      "color": "#bfbf00",
+      "style": "dot",
+      "data_type": "Supervision système",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "SPV"
+    },
+    {
+      "source": {
+        "node": 2,
+        "port": 1
+      },
+      "target": {
+        "node": 3,
+        "port": 1
+      },
+      "color": "#0000ff",
+      "style": "solid",
+      "data_type": "Données GNSS",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "GNSS"
+    },
+    {
+      "source": {
+        "node": 2,
+        "port": 2
+      },
+      "target": {
+        "node": 3,
+        "port": 1
+      },
+      "color": "#ff0000",
+      "style": "solid",
+      "data_type": "Données LOC",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "LOC"
+    },
+    {
+      "source": {
+        "node": 2,
+        "port": 3
+      },
+      "target": {
+        "node": 3,
+        "port": 2
+      },
+      "color": "#bfbf00",
+      "style": "dot",
+      "data_type": "Supervision système",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "SPV"
+    },
+    {
+      "source": {
+        "node": 2,
+        "port": 4
+      },
+      "target": {
+        "node": 3,
+        "port": 2
+      },
+      "color": "#0000ff",
+      "style": "solid",
+      "data_type": "Données GNSS",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "GNSS"
+    }
+  ]
+}

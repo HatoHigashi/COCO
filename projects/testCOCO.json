@@ -1,0 +1,119 @@
+{
+  "version": 5,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "TITI",
+      "x": 718,
+      "y": 731,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 200,
+      "height": 200,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "Entrée 1"
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "Sortie 1"
+        },
+        {
+          "id": 2,
+          "name": "Sortie 2"
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    },
+    {
+      "id": 2,
+      "name": "TOTO",
+      "x": 361,
+      "y": 732,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 200,
+      "height": 200,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "Entrée 1"
+        },
+        {
+          "id": 2,
+          "name": "Entrée 2"
+        },
+        {
+          "id": 3,
+          "name": "Entrée 3"
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "Sortie 1"
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    }
+  ],
+  "edges": [
+    {
+      "source": {
+        "node": 1,
+        "port": 1
+      },
+      "target": {
+        "node": 2,
+        "port": 1
+      },
+      "color": "#617386",
+      "style": "solid"
+    },
+    {
+      "source": {
+        "node": 1,
+        "port": 2
+      },
+      "target": {
+        "node": 2,
+        "port": 2
+      },
+      "color": "#617386",
+      "style": "solid"
+    },
+    {
+      "source": {
+        "node": 2,
+        "port": 1
+      },
+      "target": {
+        "node": 1,
+        "port": 1
+      },
+      "color": "#617386",
+      "style": "solid"
+    },
+    {
+      "source": {
+        "node": 1,
+        "port": 1
+      },
+      "target": {
+        "node": 2,
+        "port": 3
+      },
+      "color": "#617386",
+      "style": "solid"
+    }
+  ]
+}

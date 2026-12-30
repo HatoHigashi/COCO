@@ -1,0 +1,26 @@
+{
+  "version": 9,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Objet 1",
+      "x": 130,
+      "y": 130,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 140,
+      "height": 140,
+      "inputs": [],
+      "outputs": [],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial",
+      "distribution_matrix": false,
+      "locked": false,
+      "logical_functions": [],
+      "logical_display": false
+    }
+  ],
+  "edges": []
+}

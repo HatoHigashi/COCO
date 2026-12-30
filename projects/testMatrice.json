@@ -1,0 +1,248 @@
+{
+  "version": 10,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Matrice Test",
+      "x": 908.0,
+      "y": 524.5,
+      "color": "#ffffff",
+      "shape": "rectangle",
+      "width": 136,
+      "height": 481,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "E1",
+          "connector": ""
+        },
+        {
+          "id": 2,
+          "name": "E2",
+          "connector": ""
+        },
+        {
+          "id": 3,
+          "name": "E3",
+          "connector": ""
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": "",
+          "position": 0.1583
+        },
+        {
+          "id": 2,
+          "name": "S2",
+          "connector": "",
+          "position": 0.1958
+        },
+        {
+          "id": 3,
+          "name": "S3",
+          "connector": ""
+        },
+        {
+          "id": 4,
+          "name": "S4",
+          "connector": ""
+        },
+        {
+          "id": 5,
+          "name": "S5",
+          "connector": "",
+          "position": 0.3097
+        },
+        {
+          "id": 6,
+          "name": "S6",
+          "connector": ""
+        },
+        {
+          "id": 7,
+          "name": "S7",
+          "connector": ""
+        },
+        {
+          "id": 8,
+          "name": "S8",
+          "connector": ""
+        },
+        {
+          "id": 9,
+          "name": "S9",
+          "connector": ""
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial",
+      "distribution_matrix": true,
+      "locked": true,
+      "logical_functions": [
+        {
+          "source_direction": "input",
+          "source_port": 1,
+          "opposites": [
+            {
+              "port": 1,
+              "operator": "|"
+            },
+            {
+              "port": 2,
+              "operator": "|"
+            },
+            {
+              "port": 3,
+              "operator": ""
+            }
+          ],
+          "active_case": 0
+        },
+        {
+          "source_direction": "input",
+          "source_port": 2,
+          "opposites": [
+            {
+              "port": 4,
+              "operator": "&"
+            },
+            {
+              "port": 5,
+              "operator": "&"
+            },
+            {
+              "port": 6,
+              "operator": ""
+            }
+          ],
+          "active_case": 0
+        },
+        {
+          "source_direction": "input",
+          "source_port": 3,
+          "opposites": [
+            {
+              "port": 7,
+              "operator": "|"
+            },
+            {
+              "port": 8,
+              "operator": "&"
+            },
+            {
+              "port": 9,
+              "operator": ""
+            }
+          ],
+          "active_case": 0
+        }
+      ],
+      "logical_display": true,
+      "kind": "object",
+      "source_number": 0,
+      "source_on": false,
+      "source_connection_type": ""
+    },
+    {
+      "id": 2,
+      "name": "GNSS",
+      "x": 103,
+      "y": 142,
+      "color": "#000000",
+      "shape": "oval",
+      "width": 20,
+      "height": 20,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": "",
+          "position": 0.0
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial",
+      "distribution_matrix": false,
+      "locked": false,
+      "logical_functions": [],
+      "logical_display": false,
+      "kind": "source",
+      "source_number": 1,
+      "source_on": false,
+      "source_connection_type": "GNSS"
+    },
+    {
+      "id": 3,
+      "name": "GLIDE",
+      "x": 104,
+      "y": 455,
+      "color": "#000000",
+      "shape": "oval",
+      "width": 20,
+      "height": 20,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": "",
+          "position": 0.0
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial",
+      "distribution_matrix": false,
+      "locked": false,
+      "logical_functions": [],
+      "logical_display": false,
+      "kind": "source",
+      "source_number": 2,
+      "source_on": false,
+      "source_connection_type": ""
+    }
+  ],
+  "edges": [
+    {
+      "source": {
+        "node": 2,
+        "port": 1
+      },
+      "target": {
+        "node": 1,
+        "port": 1
+      },
+      "color": "#0000ff",
+      "style": "solid",
+      "data_type": "Données GNSS",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "GNSS"
+    },
+    {
+      "source": {
+        "node": 3,
+        "port": 1
+      },
+      "target": {
+        "node": 1,
+        "port": 2
+      },
+      "color": "#00ff00",
+      "style": "solid",
+      "data_type": "Données Glide",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "GLIDE"
+    }
+  ]
+}

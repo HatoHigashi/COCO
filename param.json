@@ -63,7 +63,11 @@
     }
   ],
   "ask_connection_type": true,
-  "port_spacing": 4,
-  "link_spacing": 2,
-  "legend_only_displayed": true
+  "port_spacing": 15,
+  "link_spacing": 3,
+  "legend_only_displayed": true,
+  "load_history": [
+    "testMatrice.json"
+  ],
+  "history_order_enabled": true
 }

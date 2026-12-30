@@ -17,10 +17,23 @@ class ObjectGraph:
 	def __init__(self, root):
 		self.root = root
 		self.program_directory = str(Path(__file__).resolve().parent)
+		self.projects_directory = Path(self.program_directory) / "projects"
+		self.extracts_directory = Path(self.program_directory) / "extracts"
+		try:
+			self.projects_directory.mkdir(parents=True, exist_ok=True)
+			self.extracts_directory.mkdir(parents=True, exist_ok=True)
+		except OSError as error:
+			messagebox.showerror(
+				"Erreur de dossiers",
+				f"Impossible de créer les dossiers projects et extracts : {error}",
+				parent=root)
+			raise
 		self.current_json_path = None
+		self.load_history = []
 		self.app_settings_path = Path(self.program_directory) / "param.json"
 		self.legacy_app_settings_path = (
 			Path(self.program_directory) / "COCO_settings.json")
+		self.history_order_enabled = False
 		self.connectors = []
 		self.connection_types = []
 		self.ask_connection_type = False
@@ -117,6 +130,8 @@ class ObjectGraph:
 		root.bind("<Delete>", self.delete_selected_node)
 		root.bind("<Shift-E>", lambda event: self.add_selected_port_shortcut("input", event))
 		root.bind("<Shift-S>", lambda event: self.add_selected_port_shortcut("output", event))
+		root.bind("<Shift-P>", self.toggle_selected_node_lock_shortcut)
+		root.bind("<Shift-L>", self.toggle_selected_logical_display_shortcut)
 		root.bind("<Shift-C>", self.start_connection_shortcut)
 		root.bind("<Escape>", self.cancel_connection)
 		root.bind(
@@ -164,6 +179,7 @@ class ObjectGraph:
 		self.drag_node = None
 		self.last_pos = None
 		self.moving_port = None
+		self.port_drag_moved = False
 		self.selected_node = None
 		self.resizing_node = None
 		self.resize_corner = None
@@ -221,6 +237,12 @@ class ObjectGraph:
 				"legend_only_displayed", False)
 			if type(legend_only_displayed) is not bool:
 				raise ValueError("l'option de filtrage de la légende est invalide.")
+			history_order_enabled = settings.get(
+				"history_order_enabled", False)
+			if type(history_order_enabled) is not bool:
+				raise ValueError("l'option d'affichage par historique est invalide.")
+			load_history = self.validate_load_history(
+				settings.get("load_history", []))
 		except (AttributeError, ValueError) as error:
 			messagebox.showerror(
 				"Paramètres invalides",
@@ -233,6 +255,8 @@ class ObjectGraph:
 		self.port_spacing = port_spacing
 		self.link_spacing = link_spacing
 		self.legend_only_displayed = legend_only_displayed
+		self.history_order_enabled = history_order_enabled
+		self.load_history = load_history
 		if migrate_settings:
 			self.save_app_settings({
 				"connectors": self.connectors,
@@ -241,6 +265,20 @@ class ObjectGraph:
 				"port_spacing": self.port_spacing,
 				"link_spacing": self.link_spacing,
 				"legend_only_displayed": self.legend_only_displayed}, self.root)
+
+	def save_history_order_setting(self, enabled, parent):
+		previous_value = self.history_order_enabled
+		self.history_order_enabled = enabled
+		if self.save_app_settings({
+				"connectors": self.connectors,
+				"connection_types": self.connection_types,
+				"ask_connection_type": self.ask_connection_type,
+				"port_spacing": self.port_spacing,
+				"link_spacing": self.link_spacing,
+				"legend_only_displayed": self.legend_only_displayed}, parent):
+			return True
+		self.history_order_enabled = previous_value
+		return False
 
 	def validate_catalog(self, values):
 		if not isinstance(values, list):
@@ -257,6 +295,23 @@ class ObjectGraph:
 		if type(value) is not int or value < 0:
 			raise ValueError(f"{label} doit être un entier positif ou nul.")
 		return min(value, self.MAX_SPACING)
+
+	def validate_load_history(self, values):
+		if not isinstance(values, list):
+			raise ValueError("l'historique des chargements est invalide.")
+		validated = []
+		unique_names = set()
+		for name in values:
+			path = Path(name) if isinstance(name, str) else None
+			normalized_name = path.as_posix() if path is not None else ""
+			if (not isinstance(name, str) or not name
+					or path.is_absolute() or path.drive or ".." in path.parts
+					or path.suffix.casefold() != ".json"
+					or normalized_name.casefold() in unique_names):
+				raise ValueError("un nom de fichier de l'historique est invalide.")
+			unique_names.add(normalized_name.casefold())
+			validated.append(normalized_name)
+		return validated
 
 	def validate_connection_types(self, values):
 		if not isinstance(values, list):
@@ -288,6 +343,9 @@ class ObjectGraph:
 		return validated
 
 	def save_app_settings(self, settings, parent):
+		settings = dict(settings)
+		settings["load_history"] = list(self.load_history)
+		settings["history_order_enabled"] = self.history_order_enabled
 		try:
 			with self.app_settings_path.open("w", encoding="utf-8") as settings_file:
 				json.dump(settings, settings_file, ensure_ascii=False, indent=2)
@@ -799,6 +857,22 @@ class ObjectGraph:
 			return width * 2
 		return width
 
+	def apply_connection_type_to_edge(self, edge, connection_type_name):
+		connection_type = next(
+			(item for item in self.connection_types
+			 if item["name"] == connection_type_name),
+			None)
+		if connection_type is None:
+			edge.update({
+				"connection_type": "", "color": "#000000",
+				"style": "solid", "data_type": ""})
+			return
+		edge.update({
+			"connection_type": connection_type_name,
+			"color": connection_type["color"] or "#000000",
+			"style": connection_type["style"] or "solid",
+			"data_type": connection_type["data_type"]})
+
 	def add_node(self, x=None, y=None):
 		node_id = self.next_id
 		self.next_id += 1
@@ -810,12 +884,38 @@ class ObjectGraph:
 		self.is_dirty = True
 
 	def add_node_at_pointer(self, event):
+		if event.state & 0x0001:
+			self.add_source(event.x, event.y)
+			return
 		self.add_node(event.x, event.y)
+
+	def add_source(self, x, y):
+		source_number = max(
+			(node.get("source_number", 0) for node in self.nodes.values()
+			 if node.get("kind") == "source"),
+			default=0) + 1
+		node_id = self.next_id
+		self.next_id += 1
+		self.create_node(
+			node_id, f"Source {source_number}", x, y,
+			color="#000000", shape="oval", width=20, height=20,
+			inputs=[], outputs=[{"id": 1, "name": "S1", "connector": ""}],
+			outline_color="#000000", text_color="#000000",
+			kind="source", source_number=source_number)
+		self.set_selected_node(node_id)
+		self.draw_edges()
+		self.is_dirty = True
+		self.status_label.config(
+			text=f"{self.nodes[node_id]['name']} créée.")
 
 	def create_node(self, node_id, name, x, y, color="#ffffff", shape="rectangle",
 					width=None, height=None, inputs=None, outputs=None,
 					outline_color="#000000", text_color="#000000",
-					text_size=10, text_font="Arial"):
+					text_size=10, text_font="Arial",
+					distribution_matrix=False, locked=False,
+					logical_functions=None, logical_display=False,
+					kind="object", source_number=0, source_on=False,
+					source_connection_type=""):
 		width = 140 if width is None else width
 		height = 140 if height is None else height
 		node = {
@@ -824,7 +924,13 @@ class ObjectGraph:
 			"inputs": inputs if inputs is not None else [],
 			"outputs": outputs if outputs is not None else [],
 			"outline_color": outline_color, "text_color": text_color,
-			"text_size": text_size, "text_font": text_font}
+			"text_size": text_size, "text_font": text_font,
+			"distribution_matrix": distribution_matrix, "locked": locked,
+			"logical_functions": (
+				logical_functions if logical_functions is not None else []),
+			"logical_display": logical_display, "kind": kind,
+			"source_number": source_number, "source_on": source_on,
+			"source_connection_type": source_connection_type}
 		self.constrain_node_to_canvas(node)
 		self.nodes[node_id] = node
 		self.draw_node(node_id, node["x"], node["y"])
@@ -887,28 +993,138 @@ class ObjectGraph:
 		half_width = node["width"] / 2
 		half_height = node["height"] / 2
 		tags = (f"node:{node_id}",)
+		self.canvas.delete(f"node-lock:{node_id}")
+		self.canvas.delete(f"node-logic:{node_id}")
+		is_source = node.get("kind") == "source"
+		logical_display = (
+			not is_source and node.get("logical_display", False)
+			and node.get("distribution_matrix", False))
+		if is_source:
+			if node.get("source_on", False):
+				source_type = next(
+					(item for item in self.connection_types
+					 if item["name"] == node.get("source_connection_type", "")),
+					None)
+				fill_color = (
+					(source_type["color"] or "#000000")
+					if source_type is not None else "#ff0000")
+			else:
+				fill_color = "#000000"
+		else:
+			fill_color = "#ffffff" if logical_display else node["color"]
 		if node["shape"] == "rectangle":
 			shape_item = self.canvas.create_rectangle(
 				x - half_width, y - half_height, x + half_width, y + half_height,
-				fill=node["color"],
+				fill=fill_color,
 				outline=node["outline_color"], width=2, tags=tags)
 		elif node["shape"] == "diamond":
 			shape_item = self.canvas.create_polygon(
 				x, y - half_height, x + half_width, y,
 				x, y + half_height, x - half_width, y,
-				fill=node["color"], outline=node["outline_color"], width=2, tags=tags)
+				fill=fill_color, outline=node["outline_color"], width=2, tags=tags)
 		else:
 			shape_item = self.canvas.create_oval(
 				x - half_width, y - half_height, x + half_width, y + half_height,
-				fill=node["color"],
+				fill=fill_color,
 				outline=node["outline_color"], width=2, tags=tags)
-		text = self.canvas.create_text(x, y, text=node["name"],
-									  font=(node["text_font"], node["text_size"]),
-									  fill=node["text_color"], tags=tags)
+		if logical_display:
+			self.draw_logical_representation(node_id)
+		if node.get("locked", False):
+			left, top = x - half_width, y - half_height
+			right, bottom = x + half_width, y + half_height
+			if node["shape"] == "diamond":
+				top_depth = min(10, half_height / 2)
+				top_span = half_width * top_depth / half_height
+				right_depth = min(10, half_width / 2)
+				right_span = half_height * right_depth / half_width
+				bottom_depth = min(10, half_height / 2)
+				bottom_span = half_width * bottom_depth / half_height
+				left_depth = min(10, half_width / 2)
+				left_span = half_height * left_depth / half_width
+				triangles = (
+					(x, top, x - top_span, top + top_depth,
+					 x + top_span, top + top_depth),
+					(right, y, right - right_depth, y - right_span,
+					 right - right_depth, y + right_span),
+					(x, bottom, x - bottom_span, bottom - bottom_depth,
+					 x + bottom_span, bottom - bottom_depth),
+					(left, y, left + left_depth, y - left_span,
+					 left + left_depth, y + left_span))
+			elif node["shape"] == "oval":
+				marker_size = 8
+				offset_x = half_width * 0.62
+				offset_y = half_height * 0.62
+				triangles = (
+					(x - offset_x, y - offset_y,
+					 x - offset_x + marker_size, y - offset_y,
+					 x - offset_x, y - offset_y + marker_size),
+					(x + offset_x, y - offset_y,
+					 x + offset_x - marker_size, y - offset_y,
+					 x + offset_x, y - offset_y + marker_size),
+					(x + offset_x, y + offset_y,
+					 x + offset_x - marker_size, y + offset_y,
+					 x + offset_x, y + offset_y - marker_size),
+					(x - offset_x, y + offset_y,
+					 x - offset_x + marker_size, y + offset_y,
+					 x - offset_x, y + offset_y - marker_size))
+			else:
+				marker_size = 10
+				triangles = (
+					(left, top, left + marker_size, top,
+					 left, top + marker_size),
+					(right, top, right - marker_size, top,
+					 right, top + marker_size),
+					(right, bottom, right - marker_size, bottom,
+					 right, bottom - marker_size),
+					(left, bottom, left + marker_size, bottom,
+					 left, bottom - marker_size))
+			for triangle in triangles:
+				self.canvas.create_polygon(
+					*triangle, fill="#e53935", outline="#9b1c1c", width=1,
+					tags=(f"node:{node_id}", f"node-lock:{node_id}"))
+		text = self.canvas.create_text(
+			x, y + half_height + 3 if is_source else y,
+			text=node["name"] if is_source else (
+				"" if logical_display else node["name"]),
+			anchor="n" if is_source else "center",
+			font=(node["text_font"], node["text_size"]),
+			fill=node["text_color"], tags=tags)
 		node["shape_item"] = shape_item
 		node["text"] = text
 		self.draw_ports(node_id)
 		self.canvas.tag_raise(f"node:{node_id}")
+
+	def draw_logical_representation(self, node_id):
+		node = self.nodes[node_id]
+		for function in node.get("logical_functions", []):
+			cases = self.logical_function_cases(function)
+			if not cases:
+				continue
+			case_index = function.get("active_case", 0) % len(cases)
+			source_direction = function["source_direction"]
+			source_ports = node[source_direction + "s"]
+			source_port = next(
+				(port for port in source_ports
+				 if port["id"] == function["source_port"]), None)
+			if source_port is None:
+				continue
+			source_position = self.node_port_position(
+				node, source_direction, source_port)
+			opposite_direction = (
+				"output" if source_direction == "input" else "input")
+			opposite_ports = node[opposite_direction + "s"]
+			for port_id in cases[case_index]:
+				opposite_port = next(
+					(port for port in opposite_ports if port["id"] == port_id),
+					None)
+				if opposite_port is None:
+					continue
+				opposite_position = self.node_port_position(
+					node, opposite_direction, opposite_port)
+				self.canvas.create_line(
+					*source_position, *opposite_position,
+					fill="#000000", width=2,
+					tags=(f"node:{node_id}", f"node-logic:{node_id}"))
 
 	def draw_ports(self, node_id, routes=None, occupied_label_boxes=None):
 		node = self.nodes[node_id]
@@ -917,12 +1133,11 @@ class ObjectGraph:
 			occupied_label_boxes = []
 		self.canvas.delete(f"node-port:{node_id}")
 		for direction, ports in (("input", node["inputs"]), ("output", node["outputs"])):
-			default_ports = [port for port in ports if "position" not in port]
 			default_indices = {
-				port["id"]: index for index, port in enumerate(default_ports)}
+				port["id"]: index for index, port in enumerate(ports)}
 			for port in ports:
 				x, y = self.node_port_position(
-					node, direction, port, default_indices, len(default_ports))
+					node, direction, port, default_indices, len(ports))
 				tags = (f"node:{node_id}", f"node-port:{node_id}", "port",
 						f"port:{node_id}:{direction}:{port['id']}")
 				fill_color = self.port_fill_color(node_id, direction, port["id"])
@@ -1156,10 +1371,9 @@ class ObjectGraph:
 		ports_key = direction + "s"
 		ports = node[ports_key]
 		if default_indices is None:
-			default_ports = [item for item in ports if "position" not in item]
 			default_indices = {
-				item["id"]: index for index, item in enumerate(default_ports)}
-			default_count = len(default_ports)
+				item["id"]: index for index, item in enumerate(ports)}
+			default_count = len(ports)
 		index = default_indices[port["id"]]
 		x = node["x"] + (-node["width"] / 2 if direction == "input"
 						 else node["width"] / 2)
@@ -1214,8 +1428,12 @@ class ObjectGraph:
 				best_distance = distance
 		return round(best_position, 4) % 1
 
-	def separate_nearby_ports(self, node, moved_direction, moved_port):
-		minimum_spacing = getattr(self, "port_spacing", 4)
+	def separate_nearby_ports(
+			self, node, moved_direction, moved_port,
+			minimum_spacing=None, fixed_ports=None):
+		if minimum_spacing is None:
+			minimum_spacing = getattr(self, "port_spacing", 4)
+		fixed_ports = fixed_ports or set()
 		moved_position = self.node_port_position(
 			node, moved_direction, moved_port)
 		ports = [
@@ -1225,7 +1443,8 @@ class ObjectGraph:
 			for port in port_list]
 		nearby_ports = []
 		for direction, port in ports:
-			if port is moved_port:
+			if (port is moved_port
+					or (direction, port["id"]) in fixed_ports):
 				continue
 			position = self.node_port_position(node, direction, port)
 			distance = math.dist(moved_position, position)
@@ -1262,27 +1481,141 @@ class ObjectGraph:
 					break
 		return changed
 
+	def settle_ports_after_drag(self, moving_port):
+		node_id = moving_port["node"]
+		node = self.nodes.get(node_id)
+		if node is None:
+			return False
+		root_key = (moving_port["direction"], moving_port["id"])
+		port_entries = [
+			(direction, port)
+			for direction, ports in (
+				("input", node["inputs"]), ("output", node["outputs"]))
+			for port in ports]
+		port_by_key = {
+			(direction, port["id"]): port for direction, port in port_entries}
+		root_port = port_by_key.get(root_key)
+		if root_port is None:
+			return False
+
+		base_spacing = max(10, getattr(self, "port_spacing", 4))
+		cascade_spacing = max(15, getattr(self, "port_spacing", 4))
+
+		def positions():
+			return {
+				(direction, port["id"]): self.node_port_position(
+					node, direction, port)
+				for direction, port in port_entries}
+
+		before_all = positions()
+		self.separate_nearby_ports(
+			node, moving_port["direction"], root_port,
+			minimum_spacing=base_spacing, fixed_ports={root_key})
+		after_initial = positions()
+		pending = [
+			key for key, position in after_initial.items()
+			if position != before_all[key] and key != root_key]
+		queued = set(pending)
+		settled = {root_key}
+		while pending:
+			key = pending.pop(0)
+			if key in settled:
+				continue
+			settled.add(key)
+			direction, port_id = key
+			port = port_by_key[key]
+			before_cascade = positions()
+			self.separate_nearby_ports(
+				node, direction, port,
+				minimum_spacing=cascade_spacing,
+				fixed_ports=settled)
+			after_cascade = positions()
+			for changed_key, position in after_cascade.items():
+				if (position != before_cascade[changed_key]
+						and changed_key not in settled
+						and changed_key not in queued):
+					pending.append(changed_key)
+					queued.add(changed_key)
+		return positions() != before_all
+
 	def add_port(self, node_id, direction):
-		ports = self.nodes[node_id][direction + "s"]
+		node = self.nodes[node_id]
+		if node.get("kind") == "source" and direction != "output":
+			return False
+		ports = node[direction + "s"]
 		prefix = "E" if direction == "input" else "S"
 		port_id = max((port["id"] for port in ports), default=0) + 1
 		ports.append({
 			"id": port_id, "name": f"{prefix}{port_id}", "connector": ""})
 		self.is_dirty = True
 		self.redraw_node(node_id)
+		return True
 
 	def add_selected_port(self, direction):
 		if self.selected_node not in self.nodes:
 			self.status_label.config(text="Sélectionnez d'abord un objet.")
 			return
-		self.add_port(self.selected_node, direction)
+		if not self.add_port(self.selected_node, direction):
+			self.status_label.config(
+				text="Une source ne peut avoir que des ports de sortie.")
+			return
 		label = "Entrée" if direction == "input" else "Sortie"
 		self.status_label.config(
 			text=f"{label} créée sur {self.nodes[self.selected_node]['name']}.")
 
+	def toggle_source(self, node_id):
+		node = self.nodes.get(node_id)
+		if node is None or node.get("kind") != "source":
+			return
+		node["source_on"] = not node.get("source_on", False)
+		self.is_dirty = True
+		self.redraw_node(node_id)
+		state = "ON" if node["source_on"] else "OFF"
+		self.status_label.config(
+			text=f"{node['name']} : {state}.")
+
 	def add_selected_port_shortcut(self, direction, event):
 		return self.run_shortcut(
 			event, lambda: self.add_selected_port(direction), shift_only=True)
+
+	def toggle_selected_node_lock_shortcut(self, event):
+		return self.run_shortcut(
+			event, self.toggle_selected_node_lock, shift_only=True)
+
+	def toggle_selected_logical_display_shortcut(self, event):
+		return self.run_shortcut(
+			event, self.toggle_selected_logical_display, shift_only=True)
+
+	def toggle_selected_logical_display(self):
+		if self.selected_node not in self.nodes:
+			self.status_label.config(text="Sélectionnez d'abord un objet.")
+			return
+		node = self.nodes[self.selected_node]
+		if not node.get("distribution_matrix", False):
+			self.status_label.config(
+				text="Activez « Matrice de distribution » pour utiliser l'affichage logique.")
+			return
+		node["logical_display"] = not node.get("logical_display", False)
+		self.redraw_node(self.selected_node)
+		self.is_dirty = True
+		state = "activé" if node["logical_display"] else "désactivé"
+		self.status_label.config(text=f"Affichage logique {state}.")
+
+	def toggle_selected_node_lock(self):
+		if self.selected_node not in self.nodes:
+			self.status_label.config(text="Sélectionnez d'abord un objet.")
+			return
+		self.toggle_node_lock(self.selected_node)
+
+	def toggle_node_lock(self, node_id):
+		node = self.nodes.get(node_id)
+		if node is None:
+			return
+		node["locked"] = not node.get("locked", False)
+		self.is_dirty = True
+		self.redraw_node(node_id)
+		state = "indéplaçable" if node["locked"] else "déplaçable"
+		self.status_label.config(text=f"Objet rendu {state}.")
 
 	def run_shortcut(self, event, command, shift_only=False):
 		if shift_only and event.state & 0x0004:
@@ -1311,6 +1644,8 @@ class ObjectGraph:
 			return
 		node_id = self.selected_node
 		node = self.nodes[node_id]
+		if node.get("kind") == "source":
+			return
 		half_width = node["width"] / 2
 		half_height = node["height"] / 2
 		if node["shape"] == "diamond":
@@ -1345,6 +1680,7 @@ class ObjectGraph:
 		self.drag_node = None
 		self.last_pos = None
 		self.moving_port = None
+		self.port_drag_moved = False
 		self.selected_node = None
 		self.resizing_node = None
 		self.resize_corner = None
@@ -1362,11 +1698,17 @@ class ObjectGraph:
 		if not path:
 			path = filedialog.asksaveasfilename(
 				parent=self.root, title="Enregistrer le graphe",
-				initialdir=self.program_directory,
+				initialdir=str(self.projects_directory),
 				defaultextension=".json",
 				filetypes=(("Fichiers JSON", "*.json"), ("Tous les fichiers", "*.*")))
 			if not path:
 				return False
+		if not self.path_is_within_directory(path, self.projects_directory):
+			messagebox.showerror(
+				"Emplacement invalide",
+				"Les projets doivent être enregistrés dans le dossier projects.",
+				parent=self.root)
+			return False
 
 		nodes = []
 		for node_id, node in self.nodes.items():
@@ -1377,8 +1719,16 @@ class ObjectGraph:
 				"inputs": node["inputs"], "outputs": node["outputs"],
 				"outline_color": node["outline_color"],
 				"text_color": node["text_color"], "text_size": node["text_size"],
-				"text_font": node["text_font"]})
-		data = {"version": 9, "nodes": nodes, "edges": self.edges}
+				"text_font": node["text_font"],
+				"distribution_matrix": node["distribution_matrix"],
+				"locked": node["locked"],
+				"logical_functions": node["logical_functions"],
+				"logical_display": node["logical_display"],
+				"kind": node["kind"],
+				"source_number": node["source_number"],
+				"source_on": node["source_on"],
+				"source_connection_type": node["source_connection_type"]})
+		data = {"version": 10, "nodes": nodes, "edges": self.edges}
 		try:
 			with open(path, "w", encoding="utf-8") as save_file:
 				json.dump(data, save_file, ensure_ascii=False, indent=2)
@@ -1394,11 +1744,17 @@ class ObjectGraph:
 		initial_file = self.default_png_filename()
 		path = filedialog.asksaveasfilename(
 			parent=self.root, title="Exporter le schéma en PNG",
-			initialdir=self.program_directory,
+			initialdir=str(self.extracts_directory),
 			initialfile=initial_file,
 			defaultextension=".png",
 			filetypes=(("Images PNG", "*.png"), ("Tous les fichiers", "*.*")))
 		if not path:
+			return
+		if not self.path_is_within_directory(path, self.extracts_directory):
+			messagebox.showerror(
+				"Emplacement invalide",
+				"Les images doivent être enregistrées dans le dossier extracts.",
+				parent=self.root)
 			return
 		try:
 			self.render_png(path)
@@ -1411,7 +1767,7 @@ class ObjectGraph:
 		if self.current_json_path:
 			return f"{Path(self.current_json_path).stem}.png"
 		used_numbers = []
-		for path in Path(self.program_directory).iterdir():
+		for path in self.extracts_directory.iterdir():
 			if not path.is_file() or path.suffix.lower() != ".png":
 				continue
 			match = re.fullmatch(r"COCO_(\d+)", path.stem, re.IGNORECASE)
@@ -1544,12 +1900,45 @@ class ObjectGraph:
 			png_file.write(chunk(b"IDAT", zlib.compress(bytes(scanlines))))
 			png_file.write(chunk(b"IEND", b""))
 
-	def available_graph_files(self):
-		return sorted(
-			(path for path in Path(self.program_directory).iterdir()
+	def path_is_within_directory(self, path, directory):
+		try:
+			Path(path).resolve().relative_to(directory.resolve())
+		except (OSError, ValueError):
+			return False
+		return True
+
+	def project_relative_path(self, path):
+		return Path(path).relative_to(self.projects_directory).as_posix()
+
+	def available_graph_files(self, by_open_history=False):
+		graph_files = sorted(
+			(path for path in self.projects_directory.rglob("*")
 			 if (path.is_file() and path.suffix.casefold() == ".json"
-				 and path.name.casefold() != "param.json")),
-			key=lambda path: path.name.casefold())
+				 and self.path_is_within_directory(
+					 path, self.projects_directory))),
+			key=lambda path: self.project_relative_path(path).casefold())
+		if by_open_history:
+			history_order = {
+				name.casefold(): index for index, name in enumerate(self.load_history)}
+			graph_files.sort(key=lambda path: (
+				history_order.get(
+					self.project_relative_path(path).casefold(),
+					history_order.get(path.name.casefold(), len(history_order))),
+				self.project_relative_path(path).casefold()))
+		return graph_files
+
+	def partition_graph_files_by_history(self, graph_files):
+		history_names = {name.casefold() for name in self.load_history}
+		opened_files = []
+		unopened_files = []
+		for graph_file in graph_files:
+			relative_name = self.project_relative_path(graph_file).casefold()
+			if (relative_name in history_names
+					or graph_file.name.casefold() in history_names):
+				opened_files.append(graph_file)
+			else:
+				unopened_files.append(graph_file)
+		return opened_files, unopened_files
 
 	def refresh_load_menu(self):
 		if not hasattr(self, "load_menu"):
@@ -1574,6 +1963,20 @@ class ObjectGraph:
 		content.pack(fill="both", expand=True)
 		ttk.Label(content, text="Sélectionnez un fichier à charger :").pack(
 			anchor="w", pady=(0, 6))
+		history_var = tk.BooleanVar(
+			window, value=self.history_order_enabled)
+
+		def update_history_setting():
+			enabled = history_var.get()
+			if not self.save_history_order_setting(enabled, window):
+				history_var.set(self.history_order_enabled)
+				return
+			refresh_file_list()
+
+		ttk.Checkbutton(
+			content, text="Historique", variable=history_var,
+			command=update_history_setting
+		).pack(anchor="w", pady=(0, 6))
 		list_frame = ttk.Frame(content)
 		list_frame.pack(fill="both", expand=True)
 		file_list = tk.Listbox(list_frame, exportselection=False)
@@ -1582,17 +1985,54 @@ class ObjectGraph:
 		file_list.configure(yscrollcommand=scrollbar.set)
 		file_list.pack(side="left", fill="both", expand=True)
 		scrollbar.pack(side="right", fill="y")
-		for graph_file in graph_files:
-			file_list.insert(tk.END, graph_file.name)
-		file_list.selection_set(0)
-		file_list.activate(0)
+		displayed_files = []
+
+		def refresh_file_list():
+			selected = file_list.curselection()
+			selected_path = (
+				displayed_files[selected[0]] if selected else None)
+			file_list.delete(0, tk.END)
+			graph_files[:] = self.available_graph_files(history_var.get())
+			displayed_files.clear()
+			if history_var.get():
+				opened_files, unopened_files = (
+					self.partition_graph_files_by_history(graph_files))
+				if opened_files and unopened_files:
+					displayed_files.extend(opened_files)
+					displayed_files.append(None)
+					displayed_files.extend(unopened_files)
+				else:
+					displayed_files.extend(graph_files)
+			else:
+				displayed_files.extend(graph_files)
+			for graph_file in displayed_files:
+				if graph_file is None:
+					file_list.insert(
+						tk.END, "----- Fichiers jamais ouverts -----")
+				else:
+					file_list.insert(
+						tk.END, self.project_relative_path(graph_file))
+			if graph_files:
+				first_file_index = next(
+					index for index, graph_file in enumerate(displayed_files)
+					if graph_file is not None)
+				selected_index = next(
+					(index for index, graph_file in enumerate(displayed_files)
+					 if graph_file is not None and graph_file == selected_path),
+					first_file_index)
+				file_list.selection_set(selected_index)
+				file_list.activate(selected_index)
+
+		refresh_file_list()
 		file_list.focus_set()
 
 		def open_selected(_event=None):
 			selection = file_list.curselection()
 			if not selection:
 				return
-			path = graph_files[selection[0]]
+			path = displayed_files[selection[0]]
+			if path is None:
+				return
 			window.destroy()
 			self.load_graph_file(path)
 
@@ -1612,6 +2052,12 @@ class ObjectGraph:
 		window.grab_set()
 
 	def load_graph_file(self, path):
+		if not self.path_is_within_directory(path, self.projects_directory):
+			messagebox.showerror(
+				"Emplacement invalide",
+				"Les projets doivent être chargés depuis le dossier projects.",
+				parent=self.root)
+			return
 		try:
 			with open(path, "r", encoding="utf-8") as load_file:
 				data = json.load(load_file)
@@ -1632,6 +2078,7 @@ class ObjectGraph:
 		self.drag_node = None
 		self.last_pos = None
 		self.moving_port = None
+		self.port_drag_moved = False
 		self.selected_node = None
 		self.resizing_node = None
 		self.resize_corner = None
@@ -1642,17 +2089,36 @@ class ObjectGraph:
 				node["id"], node["name"], node["x"], node["y"],
 				node["color"], node["shape"], node["width"], node["height"],
 				node["inputs"], node["outputs"], node["outline_color"],
-				node["text_color"], node["text_size"], node["text_font"])
+				node["text_color"], node["text_size"], node["text_font"],
+				distribution_matrix=node["distribution_matrix"],
+				locked=node["locked"],
+				logical_functions=node["logical_functions"],
+				logical_display=node["logical_display"],
+				kind=node["kind"],
+				source_number=node["source_number"],
+				source_on=node["source_on"],
+				source_connection_type=node["source_connection_type"])
 		self.next_id = max(self.nodes, default=0) + 1
 		self.current_json_path = str(path)
 		self.is_dirty = False
 		self.draw_edges()
 		self.refresh_object_list()
+		filename = self.project_relative_path(path)
+		self.load_history = [filename] + [
+			name for name in self.load_history
+			if name.casefold() != filename.casefold()]
+		self.save_app_settings({
+			"connectors": self.connectors,
+			"connection_types": self.connection_types,
+			"ask_connection_type": self.ask_connection_type,
+			"port_spacing": self.port_spacing,
+			"link_spacing": self.link_spacing,
+			"legend_only_displayed": self.legend_only_displayed}, self.root)
 		messagebox.showinfo("Chargement", "Le graphe a été chargé.", parent=self.root)
 
 	def validate_graph(self, data):
 		if (not isinstance(data, dict) or type(data.get("version")) is not int
-				or data["version"] not in (1, 2, 3, 4, 5, 6, 7, 8, 9)):
+				or data["version"] not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)):
 			raise ValueError("Format de fichier non reconnu.")
 		version = data["version"]
 		raw_nodes = data.get("nodes")
@@ -1662,6 +2128,7 @@ class ObjectGraph:
 
 		nodes = []
 		node_ids = set()
+		source_numbers = set()
 		for node in raw_nodes:
 			if not isinstance(node, dict):
 				raise ValueError("Un objet du fichier est invalide.")
@@ -1676,6 +2143,13 @@ class ObjectGraph:
 			text_color = node.get("text_color", "#000000")
 			text_size = node.get("text_size", 10)
 			text_font = node.get("text_font", "Arial")
+			distribution_matrix = node.get("distribution_matrix", False)
+			locked = node.get("locked", False)
+			logical_display = node.get("logical_display", False)
+			kind = node.get("kind", "object")
+			source_number = node.get("source_number", 0)
+			source_on = node.get("source_on", False)
+			source_connection_type = node.get("source_connection_type", "")
 			try:
 				valid_coordinates = (type(x) in (int, float) and math.isfinite(x)
 									 and type(y) in (int, float) and math.isfinite(y))
@@ -1689,12 +2163,17 @@ class ObjectGraph:
 					or type(width) is not int or not 20 <= width <= 500
 					or type(height) is not int or not 20 <= height <= 500
 					or version >= 2 and ("color" not in node or "shape" not in node)
-					or version >= 3 and ("width" not in node or "height" not in node)):
+					or version >= 3 and ("width" not in node or "height" not in node)
+					or version >= 10 and any(key not in node for key in (
+						"kind", "source_number", "source_on",
+						"source_connection_type"))):
 				raise ValueError("Un objet du fichier contient des données invalides.")
 			inputs = self.validate_ports(
 				node.get("inputs", []), require_connector=version >= 9)
 			outputs = self.validate_ports(
 				node.get("outputs", []), require_connector=version >= 9)
+			logical_functions = self.validate_logical_functions(
+				node.get("logical_functions", []), inputs, outputs)
 			if version >= 4 and ("inputs" not in node or "outputs" not in node):
 				raise ValueError("Les ports d'un objet sont absents du fichier.")
 			if (not isinstance(outline_color, str)
@@ -1707,13 +2186,38 @@ class ObjectGraph:
 					or version >= 5 and any(key not in node for key in (
 						"outline_color", "text_color", "text_size", "text_font"))):
 				raise ValueError("Les paramètres de bordure ou de texte sont invalides.")
+			if type(distribution_matrix) is not bool:
+				raise ValueError("Le paramètre Matrice de distribution est invalide.")
+			if type(locked) is not bool:
+				raise ValueError("L'état de déplacement de l'objet est invalide.")
+			if type(logical_display) is not bool:
+				raise ValueError("L'affichage logique de l'objet est invalide.")
+			if (kind not in ("object", "source")
+					or type(source_number) is not int
+					or type(source_on) is not bool
+					or not isinstance(source_connection_type, str)
+					or len(source_connection_type) > 100):
+				raise ValueError("Le type ou l'état d'une source est invalide.")
+			if kind == "source":
+				if (shape != "oval" or width != 20 or height != 20 or inputs
+						or source_number < 1
+						or source_number in source_numbers):
+					raise ValueError("Les paramètres de la source sont invalides.")
+				source_numbers.add(source_number)
+			elif (source_number != 0 or source_on or source_connection_type):
+				raise ValueError("Un objet standard contient des paramètres de source.")
 			node_ids.add(node_id)
 			nodes.append({
 				"id": node_id, "name": name, "x": x, "y": y,
 				"color": color, "shape": shape, "width": width, "height": height,
 				"inputs": inputs, "outputs": outputs,
 				"outline_color": outline_color, "text_color": text_color,
-				"text_size": text_size, "text_font": text_font})
+				"text_size": text_size, "text_font": text_font,
+				"distribution_matrix": distribution_matrix, "locked": locked,
+				"logical_functions": logical_functions,
+				"logical_display": logical_display, "kind": kind,
+				"source_number": source_number, "source_on": source_on,
+				"source_connection_type": source_connection_type})
 		nodes_by_id = {node["id"]: node for node in nodes}
 
 		edges = []
@@ -1818,6 +2322,94 @@ class ObjectGraph:
 			validated.append(validated_port)
 		return validated
 
+	def validate_logical_functions(self, functions, inputs, outputs):
+		if not isinstance(functions, list):
+			raise ValueError("La liste des fonctions logiques est invalide.")
+		validated = []
+		for function in functions:
+			if not isinstance(function, dict):
+				raise ValueError("Une fonction logique est invalide.")
+			direction = function.get("source_direction")
+			source_port = function.get("source_port")
+			opposites = function.get("opposites")
+			source_ports = inputs if direction == "input" else outputs
+			opposite_ports = outputs if direction == "input" else inputs
+			valid_source_ids = {port["id"] for port in source_ports}
+			valid_opposite_ids = {port["id"] for port in opposite_ports}
+			if (direction not in ("input", "output")
+					or type(source_port) is not int
+					or source_port not in valid_source_ids
+					or not isinstance(opposites, list)
+					or not 2 <= len(opposites) <= len(valid_opposite_ids)):
+				raise ValueError("Les ports d'une fonction logique sont invalides.")
+
+			seen_opposite_ids = set()
+			validated_opposites = []
+			for index, opposite in enumerate(opposites):
+				if not isinstance(opposite, dict):
+					raise ValueError("Un port opposé est invalide.")
+				port_id = opposite.get("port")
+				operator = opposite.get("operator")
+				if (type(port_id) is not int
+						or port_id not in valid_opposite_ids
+						or port_id in seen_opposite_ids
+						or operator not in ("", "&", "|")
+						or (index < len(opposites) - 1 and operator == "")
+						or (index == len(opposites) - 1 and operator != "")):
+					raise ValueError("Les ports ou opérateurs d'une fonction logique sont invalides.")
+				seen_opposite_ids.add(port_id)
+				validated_opposites.append({
+					"port": port_id, "operator": operator})
+			active_case = function.get("active_case", 0)
+			case_count = len(self.logical_function_cases({
+				"opposites": validated_opposites}))
+			if type(active_case) is not int or not 0 <= active_case < case_count:
+				raise ValueError("Le cas actif d'une fonction logique est invalide.")
+			validated.append({
+				"source_direction": direction, "source_port": source_port,
+				"opposites": validated_opposites,
+				"active_case": active_case})
+		return validated
+
+	def logical_function_cases(self, function):
+		cases = []
+		current_case = []
+		for opposite in function["opposites"]:
+			current_case.append(opposite["port"])
+			if opposite["operator"] == "|":
+				cases.append(current_case)
+				current_case = []
+		if current_case:
+			cases.append(current_case)
+		return cases
+
+	def prune_logical_functions(self, node):
+		valid_port_ids = {
+			"input": {port["id"] for port in node["inputs"]},
+			"output": {port["id"] for port in node["outputs"]}}
+		node["logical_functions"] = [
+			function for function in node.get("logical_functions", [])
+			if (function["source_port"]
+				in valid_port_ids[function["source_direction"]]
+				and all(
+					opposite["port"] in valid_port_ids[
+						"output" if function["source_direction"] == "input"
+						else "input"]
+					for opposite in function["opposites"]))]
+
+	@staticmethod
+	def associated_logical_ports(functions):
+		associated = set()
+		for function in functions:
+			direction = function["source_direction"]
+			associated.add((direction, function["source_port"]))
+			opposite_direction = (
+				"output" if direction == "input" else "input")
+			associated.update(
+				(opposite_direction, opposite["port"])
+				for opposite in function["opposites"])
+		return associated
+
 	def valid_endpoint(self, endpoint, nodes_by_id, direction):
 		if not isinstance(endpoint, dict):
 			return False
@@ -1866,6 +2458,9 @@ class ObjectGraph:
 CRÉER ET DÉPLACER DES OBJETS
 • Menu Création > Nouvel objet pour créer un objet.
 • Clic molette dans la zone de dessin pour créer un objet à cet emplacement.
+• Shift+clic molette crée une source de 20 × 20 px, initialement OFF (noire).
+  Un clic droit la bascule ON (rouge) ou OFF. Double-cliquez dessus pour
+  modifier son nom et le type de données qu'elle envoie.
 • Glissez un objet avec le bouton gauche pour le déplacer.
 • Sélectionnez un objet, maintenez Alt et glissez un port pour le déplacer sur son contour.
 • Cliquez sur un objet pour le sélectionner. Maintenez Ctrl et glissez une poignée d'angle pour le redimensionner.
@@ -1873,18 +2468,33 @@ CRÉER ET DÉPLACER DES OBJETS
 
 MODIFIER UN OBJET OU UNE LIAISON
 • Double-cliquez sur un objet : l'onglet I/O liste d'abord ses entrées puis ses sorties et permet de modifier leur nom et leur type de connecteur, ou de supprimer un port avec son bouton « X ». L'onglet Paramètres généraux contient le nom, la forme, les couleurs, la police et la taille du texte de l'objet.
+• Pour une source, le double-clic permet de modifier son nom et de choisir le
+  type de données envoyé parmi les types de connexion configurés. Ses liaisons
+  sortantes héritent de ce type.
+• Dans l'onglet « Comportement », cochez « Matrice de distribution » pour
+  afficher l'onglet « Comportement Logique ». Cliquez sur « Nouveau » pour
+  associer un port de l'objet à au moins deux ports opposés et choisir « & »
+  (ET) ou « | » (OU) entre eux. Double-cliquez sur une fonction de la liste
+  pour la modifier.
+• Une fois « Matrice de distribution » cochée, l'option « Affichage logique »
+  apparaît dans l'onglet « Comportement ». Elle peut aussi être basculée avec
+  Shift+L sur l'objet sélectionné. Les ET affichent toutes leurs liaisons ; un
+  clic droit sur le port source fait défiler les cas possibles d'un OU. Les
+  coins rouges des objets indéplaçables restent visibles.
+• Clic droit sur un objet > « Rendre indéplaçable », ou sélectionnez-le et
+  appuyez sur Shift+P. Les triangles rouges indiquent les objets verrouillés.
 • Double-cliquez sur une liaison pour lui affecter un type de connexion unique ou choisir « Aucun » ; la couleur, le trait et les données viennent du type.
 • Menu Paramètres > Paramètres de l'application (Ctrl+P) pour modifier les types de connexion dans le tableau : modifiez le nom, la couleur, l'épaisseur (boutons « ^ » et « v »), le style et les données transportées. Un nouveau type a une épaisseur de 2 px. Utilisez les boutons « ^ » et « v » à gauche pour réordonner les lignes. Les connecteurs se gèrent dans leur onglet.
 • Dans l'onglet Options générales, activez la demande de type à la création d'une liaison ; choisissez un type ou « Aucun » dans la fenêtre proposée.
 • Aide > Légende affiche les types de connexion et leur couleur. Sa case à
   cocher limite la liste aux types de liens visibles et son état est mémorisé.
-• Réglez dans Options générales l'écart minimal entre ports lors de leur déplacement et l'écart minimal entre liens ; les valeurs sont enregistrées dans param.json.
+• Réglez dans Options générales l'écart minimal entre ports lors de leur déplacement et l'écart minimal entre liens ; les valeurs sont enregistrées dans param.json. Pendant le déplacement d'un port, ses voisins restent immobiles ; au relâchement, les ports à moins de 10 px s'écartent, puis l'écartement se propage aux ports à moins de 15 px. Pour ces deux seuils, l'écart configuré s'applique s'il est supérieur.
 • Une liaison créée sans type est noire et continue par défaut.
 • Choisissez le filtre dans la liste déroulante sous les menus ; « Suppr Filtre » réinitialise le choix. Le curseur règle l'opacité des autres liaisons ; Ctrl+F ouvre aussi la fenêtre Filtre.
 
 GÉRER LES ENTRÉES, SORTIES ET LIAISONS
-• Faites un clic droit sur un objet pour ajouter une entrée ou une sortie. Le sous-menu Éditer les ports permet de les renommer ou de les supprimer.
-• Sélectionnez un objet puis utilisez Shift+E pour lui ajouter une entrée ou Shift+S pour lui ajouter une sortie.
+• Faites un clic droit sur un objet standard pour ajouter une entrée ou une sortie. Le sous-menu Éditer les ports permet de les renommer ou de les supprimer. Le clic droit sur une source la bascule ON/OFF.
+• Sélectionnez un objet puis utilisez Shift+E pour lui ajouter une entrée ou Shift+S pour lui ajouter une sortie. Sélectionnez une source pour ajouter une sortie avec Shift+S.
 • Shift+C active le mode connexion ; cliquez sur un port de sortie puis sur un port d'entrée.
 • Les symboles des ports connectés reprennent la couleur de leur liaison.
 • Supprimer un port connecté supprime aussi ses liaisons, après confirmation.
@@ -1893,8 +2503,8 @@ LISTE, SAUVEGARDE ET EXPORT
 • Menu Fichier > Nouveau schéma (Ctrl+N) repart d'un schéma initial ; une confirmation de sauvegarde apparaît si le projet a été modifié.
 • Menu Liste d'objets pour afficher la liste des objets ou celle des liaisons ; double-cliquez sur un élément pour ouvrir ses paramètres.
 • Les types de connexion, les connecteurs, les options générales et les écarts entre ports et liens sont enregistrés dans param.json ; l'affectation d'un type à une liaison est conservée dans le schéma.
-• Menu Fichier > Enregistrer (Ctrl+S) et Charger (Ctrl+O) pour sauvegarder ou restaurer un schéma. Charger affiche les fichiers JSON du dossier de l'application (sauf param.json) ; l'option est désactivée si aucun fichier n'est disponible. Le chargement demande si vous souhaitez enregistrer le schéma actuel modifié.
-• Menu Fichier > Exporter le schéma en PNG (Ctrl+Shift+S) pour enregistrer une image.
+• Menu Fichier > Enregistrer (Ctrl+S) et Charger (Ctrl+O) pour sauvegarder ou restaurer un schéma dans le dossier projects. Charger affiche les fichiers JSON de ce dossier et de ses sous-dossiers ; l'option est désactivée si aucun fichier n'est disponible. Le chargement demande si vous souhaitez enregistrer le schéma actuel modifié.
+• Menu Fichier > Exporter le schéma en PNG (Ctrl+Shift+S) pour enregistrer une image dans le dossier extracts.
 • Menu Fichier > Quitter (Ctrl+Q) pour fermer l'application en proposant d'enregistrer les modifications, ou Ctrl+Shift+Q pour quitter sans enregistrer.""")
 		manual.config(state="disabled")
 
@@ -2225,7 +2835,20 @@ LISTE, SAUVEGARDE ET EXPORT
 			return
 		if node_id is None:
 			return
+		port = self.port_from_item(canvas_item)
+		if (port is not None
+				and self.cycle_logical_case(
+					port["node"], port["direction"], port["id"])):
+			return "break"
+		if self.nodes[node_id].get("kind") == "source":
+			self.toggle_source(node_id)
+			return "break"
 		context_menu = tk.Menu(self.root, tearoff=0)
+		locked = self.nodes[node_id].get("locked", False)
+		context_menu.add_command(
+			label=("Rendre déplaçable" if locked else "Rendre indéplaçable"),
+			command=lambda: self.toggle_node_lock(node_id))
+		context_menu.add_separator()
 		context_menu.add_command(
 			label="Ajouter une entrée...",
 			command=lambda: self.add_port(node_id, "input"))
@@ -2256,6 +2879,25 @@ LISTE, SAUVEGARDE ET EXPORT
 			ports_menu.add_cascade(label=label, menu=direction_menu)
 		context_menu.add_cascade(label="Éditer les ports", menu=ports_menu)
 		context_menu.tk_popup(event.x_root, event.y_root)
+
+	def cycle_logical_case(self, node_id, direction, port_id):
+		node = self.nodes[node_id]
+		if (not node.get("distribution_matrix", False)
+				or not node.get("logical_display", False)):
+			return False
+		for function in node.get("logical_functions", []):
+			if (function["source_direction"] != direction
+					or function["source_port"] != port_id):
+				continue
+			cases = self.logical_function_cases(function)
+			if len(cases) < 2:
+				return False
+			function["active_case"] = (
+				(function.get("active_case", 0) + 1) % len(cases))
+			self.is_dirty = True
+			self.redraw_node(node_id)
+			return True
+		return False
 
 	def edit_port_name(self, node_id, direction, port_id):
 		ports = self.nodes[node_id][direction + "s"]
@@ -2289,14 +2931,89 @@ LISTE, SAUVEGARDE ET EXPORT
 			port for port in self.nodes[node_id][ports_key] if port["id"] != port_id]
 		if connected_edges:
 			self.edges = [edge for edge in self.edges if edge[endpoint_key] != endpoint]
+		self.prune_logical_functions(self.nodes[node_id])
 		self.is_dirty = True
 		self.redraw_node(node_id)
+
+	def edit_source_properties(self, node_id, position=None):
+		node = self.nodes[node_id]
+		dialog = tk.Toplevel(self.root)
+		dialog.title("Paramètres de la source")
+		dialog.geometry("460x180")
+		dialog.transient(self.root)
+		dialog.resizable(False, False)
+		content = ttk.Frame(dialog, padding=12)
+		content.pack(fill="both", expand=True)
+		content.grid_columnconfigure(1, weight=1)
+
+		name_var = tk.StringVar(dialog, value=node["name"])
+		ttk.Label(content, text="Nom :").grid(
+			row=0, column=0, sticky="w", padx=(0, 10), pady=6)
+		name_entry = ttk.Entry(content, textvariable=name_var)
+		name_entry.grid(row=0, column=1, sticky="ew", pady=6)
+
+		type_names = [item["name"] for item in self.connection_types]
+		current_type = node.get("source_connection_type", "")
+		type_var = tk.StringVar(
+			dialog, value=current_type if current_type in type_names else "")
+		ttk.Label(content, text="Type de données envoyé :").grid(
+			row=1, column=0, sticky="w", padx=(0, 10), pady=6)
+		type_choice = ttk.Combobox(
+			content, textvariable=type_var, values=[""] + type_names,
+			state="readonly")
+		type_choice.grid(row=1, column=1, sticky="ew", pady=6)
+
+		def apply_properties():
+			name = name_var.get().strip()
+			if not name:
+				messagebox.showerror(
+					"Nom invalide", "Le nom de la source ne peut pas être vide.",
+					parent=dialog)
+				return
+			connection_type_name = type_var.get()
+			if connection_type_name and connection_type_name not in type_names:
+				messagebox.showerror(
+					"Type de données invalide",
+					"Choisissez un type de connexion dans la liste.",
+					parent=dialog)
+				return
+			if connection_type_name != current_type:
+				for edge in self.edges:
+					if edge["source"]["node"] == node_id:
+						self.apply_connection_type_to_edge(
+							edge, connection_type_name)
+			node["name"] = name
+			node["source_connection_type"] = connection_type_name
+			self.redraw_node(node_id)
+			self.refresh_object_list()
+			self.refresh_edge_list()
+			self.is_dirty = True
+			dialog.destroy()
+
+		buttons = ttk.Frame(content)
+		buttons.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+		ttk.Button(
+			buttons, text="Annuler", command=dialog.destroy
+		).pack(side="right")
+		ttk.Button(
+			buttons, text="Appliquer", command=apply_properties
+		).pack(side="right", padx=(0, 8))
+		dialog.bind("<Return>", lambda _event: apply_properties())
+		dialog.bind("<Escape>", lambda _event: dialog.destroy())
+		dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+		if position is not None:
+			self.position_window_at_pointer(dialog, *position)
+		dialog.grab_set()
+		name_entry.focus_set()
 
 	def edit_properties(self, item_type, item_id, position=None):
 		if item_type == "edge":
 			self.edit_connection_type_for_edge(item_id)
 			return
 		item = self.nodes[item_id]
+		if item.get("kind") == "source":
+			self.edit_source_properties(item_id, position)
+			return
 		dialog = tk.Toplevel(self.root)
 		dialog.title("Propriétés de l'objet")
 		dialog.geometry("760x500")
@@ -2306,9 +3023,18 @@ LISTE, SAUVEGARDE ET EXPORT
 		notebook = ttk.Notebook(dialog)
 		notebook.pack(fill="both", expand=True, padx=10, pady=10)
 		io_tab = ttk.Frame(notebook, padding=10)
+		behavior_tab = ttk.Frame(notebook, padding=10)
 		general_tab = ttk.Frame(notebook, padding=10)
+		logic_tab = ttk.Frame(notebook, padding=10)
 		notebook.add(io_tab, text="I/O")
+		notebook.add(behavior_tab, text="Comportement")
 		notebook.add(general_tab, text="Paramètres généraux")
+		logic_listbox = tk.Listbox(logic_tab, height=12, exportselection=False)
+		logic_listbox.pack(fill="both", expand=True, padx=4, pady=4)
+		ttk.Button(
+			logic_tab, text="Nouveau",
+			command=lambda: open_new_logical_function()
+		).pack(anchor="e", padx=4, pady=(4, 0))
 
 		io_container = ttk.Frame(io_tab)
 		io_container.pack(fill="both", expand=True)
@@ -2377,6 +3103,7 @@ LISTE, SAUVEGARDE ET EXPORT
 						(row for row in port_rows if row[0] == direction_key), start=1):
 					row_data[4].configure(text=f"{prefix} {index}")
 			update_empty_ports_message()
+			render_logical_functions()
 
 		row = 1
 		for direction, ports in (
@@ -2418,6 +3145,338 @@ LISTE, SAUVEGARDE ET EXPORT
 				port_rows.append(port_row)
 				row += 1
 		update_empty_ports_message()
+
+		working_logical_functions = [
+			{
+				"source_direction": function["source_direction"],
+				"source_port": function["source_port"],
+				"opposites": [
+					dict(opposite) for opposite in function["opposites"]]}
+			for function in item.get("logical_functions", [])]
+
+		def current_logic_ports():
+			ports = []
+			direction_indices = {"input": 0, "output": 0}
+			for (direction, port, name_var, _connector_var,
+					_label_widget, _row_widgets) in port_rows:
+				direction_indices[direction] += 1
+				prefix = "Entrée" if direction == "input" else "Sortie"
+				ports.append({
+					"direction": direction, "id": port["id"],
+					"name": name_var.get().strip(),
+					"label": (
+						f"{prefix} {direction_indices[direction]} : "
+						f"{name_var.get().strip()} (port {port['id']})")})
+			return ports
+
+		displayed_function_indices = []
+
+		def render_logical_functions():
+			logic_listbox.delete(0, tk.END)
+			displayed_function_indices.clear()
+			ports_by_direction = {
+				direction: {
+					port["id"]: port
+					for port in current_logic_ports()
+					if port["direction"] == direction}
+				for direction in ("input", "output")}
+			for index, function in enumerate(working_logical_functions):
+				direction = function["source_direction"]
+				source = ports_by_direction[direction].get(
+					function["source_port"])
+				opposite_direction = (
+					"output" if direction == "input" else "input")
+				opposite_ports = ports_by_direction[opposite_direction]
+				if source is None or any(
+						opposite["port"] not in opposite_ports
+						for opposite in function["opposites"]):
+					continue
+				formula = []
+				for opposite in function["opposites"]:
+					formula.extend((
+						opposite_ports[opposite["port"]]["label"],
+						opposite["operator"]))
+				logic_listbox.insert(
+					tk.END, f"{source['label']} → {' '.join(formula).rstrip()}")
+				displayed_function_indices.append(index)
+
+		def open_new_logical_function(function_index=None):
+			ports = current_logic_ports()
+			function_to_edit = (
+				working_logical_functions[function_index]
+				if function_index is not None
+				and 0 <= function_index < len(working_logical_functions)
+				else None)
+			if function_index is not None and function_to_edit is None:
+				return
+			other_functions = [
+				function for index, function
+				in enumerate(working_logical_functions)
+				if index != function_index]
+			used_ports = self.associated_logical_ports(
+				other_functions)
+			available_ports = [
+				port for port in ports
+				if (port["direction"], port["id"]) not in used_ports]
+			source_choices = [
+				port for port in available_ports
+				if sum(
+					other["direction"] != port["direction"]
+					for other in available_ports) >= 2]
+			if not source_choices:
+				messagebox.showinfo(
+					"Fonction logique",
+					"Il faut au moins deux ports opposés au port de départ pour créer une fonction logique.",
+					parent=dialog)
+				return
+
+			function_dialog = tk.Toplevel(dialog)
+			function_dialog.title(
+				"Modifier la fonction logique" if function_to_edit
+				else "Nouvelle fonction logique")
+			function_dialog.geometry("680x440")
+			function_dialog.transient(dialog)
+			function_dialog.grab_set()
+			source_frame = ttk.Frame(function_dialog, padding=(10, 10, 10, 6))
+			source_frame.pack(fill="x")
+			ttk.Label(source_frame, text="Port de l'objet :").pack(side="left")
+			source_var = tk.StringVar(function_dialog)
+			source_by_label = {
+				port["label"]: port for port in source_choices}
+			source_choice = ttk.Combobox(
+				source_frame, textvariable=source_var,
+				values=list(source_by_label), state="readonly")
+			source_choice.pack(side="left", fill="x", expand=True, padx=(8, 0))
+
+			pair_container = ttk.Frame(function_dialog)
+			pair_container.pack(fill="both", expand=True, padx=10, pady=4)
+			pair_canvas = tk.Canvas(pair_container, highlightthickness=0)
+			pair_scrollbar = ttk.Scrollbar(
+				pair_container, orient="vertical", command=pair_canvas.yview)
+			pair_canvas.configure(yscrollcommand=pair_scrollbar.set)
+			pair_scrollbar.pack(side="right", fill="y")
+			pair_canvas.pack(side="left", fill="both", expand=True)
+			pair_rows_frame = ttk.Frame(pair_canvas)
+			pair_window = pair_canvas.create_window(
+				(0, 0), window=pair_rows_frame, anchor="nw")
+			pair_rows_frame.bind(
+				"<Configure>",
+				lambda _event: pair_canvas.configure(
+					scrollregion=pair_canvas.bbox("all")))
+			pair_canvas.bind(
+				"<Configure>",
+				lambda event: pair_canvas.itemconfigure(
+					pair_window, width=event.width))
+			for column, (heading, weight) in enumerate((
+					("", 0), ("Ports opposés", 1), ("Opérateur logique", 0))):
+				pair_rows_frame.grid_columnconfigure(column, weight=weight)
+				ttk.Label(pair_rows_frame, text=heading).grid(
+					row=0, column=column, sticky="w", padx=4, pady=(0, 6))
+
+			pairs = []
+			opposite_choices = []
+			max_pairs = [0]
+			save_button = None
+
+			def update_target_choices():
+				used_ports = {
+					target_by_label.get(pair["target_var"].get(), {}).get("id")
+					for pair in pairs}
+				for pair in pairs:
+					current_label = pair["target_var"].get()
+					allowed = [
+						"", *[
+							port["label"] for port in opposite_choices
+							if (port["id"] not in used_ports
+								or port["label"] == current_label)]]
+					pair["target_choice"].configure(values=allowed)
+					if current_label not in allowed:
+						pair["target_var"].set("")
+				update_save_state()
+
+			def update_operator_choices():
+				for index, pair in enumerate(pairs):
+					choices = (
+						("",) if index == len(pairs) - 1
+						and len(pairs) >= max_pairs[0]
+						else ("", "&", "|"))
+					pair["operator_choice"].configure(values=choices)
+					if pair["operator_var"].get() not in choices:
+						pair["operator_var"].set("")
+
+			def remove_pairs_after(index):
+				for pair in pairs[index + 1:]:
+					pair["row"].destroy()
+				del pairs[index + 1:]
+				update_operator_choices()
+				update_target_choices()
+
+			def add_pair(initial_target="", initial_operator=""):
+				index = len(pairs)
+				row = ttk.Frame(pair_rows_frame)
+				row.grid(
+					row=index + 1, column=0, columnspan=3,
+					sticky="ew", padx=4, pady=3)
+				ttk.Label(
+					row, text="→" if index == 0 else ""
+				).grid(row=0, column=0, sticky="w", padx=(0, 8))
+				target_var = tk.StringVar(
+					function_dialog, value=initial_target)
+				target_choice = ttk.Combobox(
+					row, textvariable=target_var,
+					values=[""] + [port["label"] for port in opposite_choices],
+					state="readonly")
+				target_choice.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+				operator_var = tk.StringVar(
+					function_dialog, value=initial_operator)
+				operator_choice = ttk.Combobox(
+					row, textvariable=operator_var,
+					values=("", "&", "|"), state="readonly", width=8)
+				operator_choice.grid(row=0, column=2, sticky="ew")
+				row.grid_columnconfigure(1, weight=1)
+				pair = {
+					"row": row, "target_var": target_var,
+					"target_choice": target_choice,
+					"operator_var": operator_var,
+					"operator_choice": operator_choice}
+				pairs.append(pair)
+				target_choice.bind(
+					"<<ComboboxSelected>>",
+					lambda _event: update_target_choices())
+
+				def operator_selected(_event, pair_index=index):
+					operator = pairs[pair_index]["operator_var"].get()
+					if not operator:
+						remove_pairs_after(pair_index)
+					elif (pair_index == len(pairs) - 1
+						  and len(pairs) < max_pairs[0]):
+						add_pair()
+					update_operator_choices()
+					update_target_choices()
+
+				operator_choice.bind(
+					"<<ComboboxSelected>>", operator_selected)
+				update_operator_choices()
+				update_target_choices()
+				if index:
+					pair_canvas.after_idle(
+						lambda: pair_canvas.yview_moveto(1))
+
+			def update_save_state():
+				if save_button is None:
+					return
+				valid_targets = [
+					target_by_label.get(pair["target_var"].get())
+					for pair in pairs]
+				valid = (
+					source_var.get() in source_by_label
+					and len(pairs) >= 2
+					and all(valid_targets)
+					and len({
+						port["id"] for port in valid_targets if port
+					}) == len(pairs)
+					and all(
+						pair["operator_var"].get() in ("&", "|")
+						for pair in pairs[:-1])
+					and pairs[-1]["operator_var"].get() == "")
+				save_button.configure(state="normal" if valid else "disabled")
+
+			target_by_label = {}
+
+			def update_source(_event=None, use_existing=False):
+				for pair in pairs:
+					pair["row"].destroy()
+				pairs.clear()
+				selected_source = source_by_label.get(source_var.get())
+				opposite_choices[:] = [
+					port for port in available_ports
+					if selected_source is not None
+					and port["direction"] != selected_source["direction"]]
+				target_by_label.clear()
+				target_by_label.update({
+					port["label"]: port for port in opposite_choices})
+				max_pairs[0] = len(opposite_choices)
+				initial_opposites = (
+					function_to_edit["opposites"]
+					if (use_existing and function_to_edit is not None
+						and selected_source is not None
+						and selected_source["direction"]
+						== function_to_edit["source_direction"]
+						and selected_source["id"]
+						== function_to_edit["source_port"])
+					else [])
+				for opposite in initial_opposites:
+					port = next(
+						(port for port in opposite_choices
+						 if port["id"] == opposite["port"]), None)
+					if port is not None:
+						add_pair(port["label"], opposite["operator"])
+				if not initial_opposites:
+					add_pair()
+
+			initial_source = (
+				{
+					"direction": function_to_edit["source_direction"],
+					"id": function_to_edit["source_port"]}
+				if function_to_edit is not None else None)
+			initial_source_label = next(
+				(port["label"] for port in source_choices
+				 if initial_source is not None
+				 and port["direction"] == initial_source["direction"]
+				 and port["id"] == initial_source["id"]),
+				next(iter(source_by_label)))
+			source_choice.set(initial_source_label)
+			source_choice.bind("<<ComboboxSelected>>", update_source)
+			update_source(use_existing=True)
+
+			buttons = ttk.Frame(function_dialog, padding=(10, 4, 10, 10))
+			buttons.pack(fill="x")
+			ttk.Button(
+				buttons, text="Annuler",
+				command=function_dialog.destroy
+			).pack(side="right")
+			save_button = ttk.Button(
+				buttons, text="Appliquer" if function_to_edit else "Ajouter",
+				command=lambda: save_logical_function())
+			save_button.pack(side="right", padx=(0, 8))
+			update_save_state()
+
+			def save_logical_function():
+				source = source_by_label[source_var.get()]
+				updated_function = {
+					"source_direction": source["direction"],
+					"source_port": source["id"],
+					"opposites": [
+						{
+							"port": target_by_label[pair["target_var"].get()]["id"],
+							"operator": pair["operator_var"].get()}
+						for pair in pairs],
+					"active_case": 0}
+				if function_to_edit is None:
+					working_logical_functions.append(updated_function)
+				else:
+					case_count = len(
+						self.logical_function_cases(updated_function))
+					updated_function["active_case"] = min(
+						function_to_edit.get("active_case", 0), case_count - 1)
+					working_logical_functions[function_index] = updated_function
+				render_logical_functions()
+				function_dialog.destroy()
+
+		def edit_selected_logical_function(_event=None):
+			selection = logic_listbox.curselection()
+			if selection and selection[0] < len(displayed_function_indices):
+				open_new_logical_function(
+					displayed_function_indices[selection[0]])
+			return "break"
+
+		logic_listbox.bind(
+			"<Double-Button-1>", edit_selected_logical_function)
+
+		for port_row in port_rows:
+			port_row[2].trace_add(
+				"write", lambda *_args: render_logical_functions())
+		render_logical_functions()
 
 		def add_color_row(row, label, initial_color):
 			color_var = tk.StringVar(value=initial_color)
@@ -2470,6 +3529,43 @@ LISTE, SAUVEGARDE ET EXPORT
 			5, "Couleur de bordure :", item["outline_color"])
 		text_color_var = add_color_row(
 			6, "Couleur du texte :", item["text_color"])
+		distribution_matrix_var = tk.BooleanVar(
+			dialog, value=item.get("distribution_matrix", False))
+		locked_var = tk.BooleanVar(
+			dialog, value=item.get("locked", False))
+		logical_display_var = tk.BooleanVar(
+			dialog, value=item.get("logical_display", False))
+
+		def update_logic_tab_visibility():
+			logic_tab_id = str(logic_tab)
+			if distribution_matrix_var.get():
+				logical_display_checkbox.grid()
+				if logic_tab_id not in notebook.tabs():
+					notebook.add(logic_tab, text="Comportement Logique")
+			else:
+				logical_display_var.set(False)
+				logical_display_checkbox.grid_remove()
+				if logic_tab_id in notebook.tabs():
+					if notebook.select() == logic_tab_id:
+						notebook.select(behavior_tab)
+					notebook.forget(logic_tab)
+
+		ttk.Checkbutton(
+			behavior_tab, text="Matrice de distribution",
+			variable=distribution_matrix_var,
+			command=update_logic_tab_visibility
+		).grid(row=0, column=0, padx=10, pady=8, sticky="w")
+		logical_display_checkbox = ttk.Checkbutton(
+			behavior_tab, text="Affichage logique",
+			variable=logical_display_var
+		)
+		logical_display_checkbox.grid(
+			row=1, column=0, padx=10, pady=8, sticky="w")
+		ttk.Checkbutton(
+			general_tab, text="Indéplaçable",
+			variable=locked_var
+		).grid(row=7, column=0, columnspan=3, padx=10, pady=8, sticky="w")
+		update_logic_tab_visibility()
 
 		def apply_properties():
 			colors = [fill_var.get(), outline_var.get(), text_color_var.get()]
@@ -2520,6 +3616,8 @@ LISTE, SAUVEGARDE ET EXPORT
 				port for direction, port, *_ in port_rows if direction == "input"]
 			item["outputs"] = [
 				port for direction, port, *_ in port_rows if direction == "output"]
+			item["logical_functions"] = working_logical_functions
+			self.prune_logical_functions(item)
 			item["name"] = name
 			item["outline_color"] = outline_var.get()
 			item["text_color"] = text_color_var.get()
@@ -2527,6 +3625,10 @@ LISTE, SAUVEGARDE ET EXPORT
 			item["text_font"] = text_font_var.get()
 			item["color"] = fill_var.get()
 			item["shape"] = option
+			item["distribution_matrix"] = distribution_matrix_var.get()
+			item["locked"] = locked_var.get()
+			item["logical_display"] = (
+				logical_display_var.get() and distribution_matrix_var.get())
 			self.redraw_node(item_id)
 			self.refresh_object_list()
 			self.is_dirty = True
@@ -2702,6 +3804,7 @@ LISTE, SAUVEGARDE ET EXPORT
 					self.set_selected_node(port["node"])
 					return
 				self.moving_port = port
+				self.port_drag_moved = False
 				self.drag_node = None
 				self.last_pos = None
 				self.resizing_node = None
@@ -2733,10 +3836,19 @@ LISTE, SAUVEGARDE ET EXPORT
 					self.status_label.config(
 						text="Cette liaison existe déjà. Choisissez une autre entrée.")
 				else:
-					connection_type_name = None
-					if self.ask_connection_type:
+					source_node = self.nodes[source["node"]]
+					source_connection_type = (
+						source_node.get("source_connection_type", "")
+						if source_node.get("kind") == "source" else "")
+					connection_type_name = (
+						source_connection_type
+						if any(item["name"] == source_connection_type
+							   for item in self.connection_types)
+						else None)
+					if self.ask_connection_type and connection_type_name is None:
 						accepted, connection_type_name = (
-							self.choose_connection_type_for_edge())
+							self.choose_connection_type_for_edge(
+								current_type_name=source_connection_type))
 						if not accepted:
 							self.status_label.config(
 								text="Création annulée. Choisissez une entrée ou appuyez sur Échap.")
@@ -2747,13 +3859,8 @@ LISTE, SAUVEGARDE ET EXPORT
 						"input_connector": "", "output_connector": "",
 						"connection_type": ""}
 					if connection_type_name is not None:
-						connection_type = next(
-							item for item in self.connection_types
-							if item["name"] == connection_type_name)
-						edge["connection_type"] = connection_type_name
-						edge["color"] = connection_type["color"] or "#000000"
-						edge["style"] = connection_type["style"] or "solid"
-						edge["data_type"] = connection_type["data_type"]
+						self.apply_connection_type_to_edge(
+							edge, connection_type_name)
 					self.edges.append(edge)
 					self.is_dirty = True
 					self.draw_edges()
@@ -2775,6 +3882,9 @@ LISTE, SAUVEGARDE ET EXPORT
 		elif event.state & 0x0004:
 			self.drag_node = None
 			self.last_pos = None
+		elif self.nodes[node_id].get("locked", False):
+			self.drag_node = None
+			self.last_pos = None
 		else:
 			self.drag_node = node_id
 			self.last_pos = (event.x, event.y)
@@ -2785,6 +3895,8 @@ LISTE, SAUVEGARDE ET EXPORT
 
 	def begin_resize(self, node_id, corner):
 		node = self.nodes[node_id]
+		if node.get("kind") == "source":
+			return
 		self.resizing_node = node_id
 		self.resize_corner = corner
 		self.drag_node = None
@@ -2806,6 +3918,9 @@ LISTE, SAUVEGARDE ET EXPORT
 
 	def resize_node(self, event):
 		node = self.nodes[self.resizing_node]
+		if node.get("kind") == "source":
+			self.resizing_node = None
+			return
 		old_geometry = (node["x"], node["y"], node["width"], node["height"])
 		anchor_x, anchor_y = self.resize_anchor
 		corner = self.resize_corner
@@ -2837,18 +3952,19 @@ LISTE, SAUVEGARDE ET EXPORT
 		node = self.nodes.get(moving_port["node"])
 		if node is None:
 			self.moving_port = None
+			self.port_drag_moved = False
 			return
 		ports = node[moving_port["direction"] + "s"]
 		port = next(
 			(port for port in ports if port["id"] == moving_port["id"]), None)
 		if port is None:
 			self.moving_port = None
+			self.port_drag_moved = False
 			return
 		position = self.nearest_perimeter_position(node, event.x, event.y)
 		if port.get("position") != position:
 			port["position"] = position
-			self.separate_nearby_ports(
-				node, moving_port["direction"], port)
+			self.port_drag_moved = True
 			self.is_dirty = True
 			self.redraw_node(moving_port["node"])
 
@@ -2861,10 +3977,14 @@ LISTE, SAUVEGARDE ET EXPORT
 			return
 		if self.drag_node is None or self.last_pos is None or self.connecting:
 			return
+		node = self.nodes[self.drag_node]
+		if node.get("locked", False):
+			self.drag_node = None
+			self.last_pos = None
+			return
 		dx, dy = event.x - self.last_pos[0], event.y - self.last_pos[1]
 		if dx == 0 and dy == 0:
 			return
-		node = self.nodes[self.drag_node]
 		old_x, old_y = node["x"], node["y"]
 		old_width, old_height = node["width"], node["height"]
 		node["x"] += dx
@@ -2881,15 +4001,22 @@ LISTE, SAUVEGARDE ET EXPORT
 			self.canvas.move(node["shape_item"], dx, dy)
 			self.canvas.move(node["text"], dx, dy)
 			self.canvas.move(f"node-port:{self.drag_node}", dx, dy)
+			self.canvas.move(f"node-logic:{self.drag_node}", dx, dy)
 			self.draw_edges()
 		self.is_dirty = True
 		if self.selected_node == self.drag_node:
 			self.draw_resize_handles()
 
 	def on_release(self, _event):
+		moving_port = self.moving_port
+		if moving_port is not None and self.port_drag_moved:
+			if self.settle_ports_after_drag(moving_port):
+				self.is_dirty = True
+				self.redraw_node(moving_port["node"])
 		self.drag_node = None
 		self.last_pos = None
 		self.moving_port = None
+		self.port_drag_moved = False
 		self.resizing_node = None
 		self.resize_corner = None
 		self.resize_anchor = None

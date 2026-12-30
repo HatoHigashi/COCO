@@ -1,0 +1,139 @@
+{
+  "version": 9,
+  "nodes": [
+    {
+      "id": 1,
+      "name": "ABCD",
+      "x": 402,
+      "y": 467,
+      "color": "#ffffff",
+      "shape": "oval",
+      "width": 200,
+      "height": 200,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "Entrée 1",
+          "connector": "BNC-M",
+          "position": 0.5389
+        },
+        {
+          "id": 2,
+          "name": "Entrée 2",
+          "connector": "",
+          "position": 0.0486
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "S1",
+          "connector": "",
+          "position": 0.9417
+        },
+        {
+          "id": 2,
+          "name": "Sortie 2",
+          "connector": "",
+          "position": 0.3292
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    },
+    {
+      "id": 2,
+      "name": "Objet 2",
+      "x": 710.0,
+      "y": 510,
+      "color": "#ffffff",
+      "shape": "diamond",
+      "width": 180,
+      "height": 200,
+      "inputs": [
+        {
+          "id": 1,
+          "name": "Entrée 1",
+          "connector": "",
+          "position": 0.5014
+        },
+        {
+          "id": 2,
+          "name": "Entrée 2",
+          "connector": "",
+          "position": 0.0014
+        }
+      ],
+      "outputs": [
+        {
+          "id": 1,
+          "name": "Sortie 1",
+          "connector": "",
+          "position": 0.8181
+        },
+        {
+          "id": 2,
+          "name": "Sortie 2",
+          "connector": "",
+          "position": 0.6347
+        }
+      ],
+      "outline_color": "#000000",
+      "text_color": "#000000",
+      "text_size": 10,
+      "text_font": "Arial"
+    }
+  ],
+  "edges": [
+    {
+      "source": {
+        "node": 1,
+        "port": 1
+      },
+      "target": {
+        "node": 2,
+        "port": 2
+      },
+      "color": "#0000ff",
+      "style": "alternate",
+      "data_type": "Données GNSS",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "ETH-GNSS"
+    },
+    {
+      "source": {
+        "node": 1,
+        "port": 2
+      },
+      "target": {
+        "node": 2,
+        "port": 1
+      },
+      "color": "#ff80ff",
+      "style": "solid",
+      "data_type": "Données VOR",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "ETH-VOR"
+    },
+    {
+      "source": {
+        "node": 2,
+        "port": 1
+      },
+      "target": {
+        "node": 1,
+        "port": 2
+      },
+      "color": "#8080ff",
+      "style": "dot",
+      "data_type": "24V C",
+      "input_connector": "",
+      "output_connector": "",
+      "connection_type": "PWR"
+    }
+  ]
+}
